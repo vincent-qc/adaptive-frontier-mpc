@@ -1,36 +1,17 @@
-# Python bytecode and caches
+# Experiment data, videos, and generated plots
+/outputs/
+/ablations/output/
+
+# Local scratch work
+/temp_experiments/
+/temp_experiemnts/
 __pycache__/
 *.py[cod]
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-.coverage.*
-htmlcov/
-
-# Virtual environments and local configuration
-.venv/
-venv/
-.env
-.env.*
-!.env.example
-
-# Packaging
-build/
-dist/
-*.egg-info/
-
-# Jupyter
-.ipynb_checkpoints/
-
-# PyTorch checkpoints and training logs
-*.pt
-*.pth
-*.ckpt
-/checkpoints/
-/runs/
-/wandb/
-/lightning_logs/
-
-# macOS
 .DS_Store
+/.vscode/
+
+# Rebuildable poster outputs (keep figures used by the LaTeX source)
+/poster/poster.aux
+/poster/poster.log
+/poster/poster.pdf
+/poster/*.zip

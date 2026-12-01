@@ -1,0 +1,246 @@
+
+\RequirePackage{fix-cm}
+\documentclass{article}
+\usepackage[paperwidth=48in,paperheight=36in,left=.65in,right=.65in,top=.55in,bottom=.55in]{geometry}
+\usepackage{amsmath,amssymb,graphicx,xcolor}
+\usepackage[T1]{fontenc}
+\usepackage[hidelinks]{hyperref}
+\renewcommand{\rmdefault}{lmr} % Latin Modern Roman text; retain default Computer Modern math.
+\pagestyle{empty}
+\renewcommand{\familydefault}{\rmdefault}
+\setlength{\parindent}{0pt}
+\newlength{\ParagraphGap}
+\setlength{\ParagraphGap}{.35in}
+\setlength{\parskip}{0pt}
+% Space between preceding text and displayed equations, including short lines.
+\AtBeginDocument{%
+  \setlength{\abovedisplayskip}{.35in}%
+  \setlength{\abovedisplayshortskip}{.35in}%
+}
+\definecolor{CarnegieRed}{HTML}{C41230}
+\definecolor{Ink}{HTML}{252327}
+\definecolor{Quiet}{HTML}{656168}
+\definecolor{FigureFill}{HTML}{F7F6F6}
+\definecolor{FootnoteFill}{HTML}{F5F5F5}
+
+% Poster Header
+\newcommand{\PosterTitle}{Adaptive Frontier MPC for Efficient Reward Discovery}
+\newcommand{\PosterAuthors}{Vincent Qi, Nick Darosa}
+\newcommand{\Size}[2]{\fontsize{#1}{#2}\selectfont}
+\newcommand{\PosterCite}[1]{\textsuperscript{[#1]}}
+\newcommand{\PosterRef}[2]{\par\noindent\hangindent=.48in\hangafter=1\makebox[.48in][l]{[#1]}#2\par\vspace{.12in}}
+\newcommand{\CMULogo}{%
+  \IfFileExists{figures/cmu.jpg}{\includegraphics[width=2.84in]{figures/cmu.jpg}}{%
+  \colorbox{white}{\parbox[c][2.76in][c]{2.76in}{\centering\color{CarnegieRed}\bfseries
+    \Size{29}{32}Carnegie\\Mellon\\University}}}}
+\newcommand{\Masthead}{%
+  \begingroup\setlength{\fboxsep}{0pt}%
+  \colorbox{CarnegieRed}{\vbox to 3.70in{\vfil\hbox{%
+    \makebox[0pt][l]{\hspace{.42in}\raisebox{\dimexpr-.5\height+.5\depth\relax}[0pt][0pt]{\CMULogo}}%
+    \makebox[\textwidth][c]{\raisebox{\dimexpr-.5\height+.5\depth\relax}[0pt][0pt]{%
+      \parbox{38in}{\centering\color{white}%
+        {\bfseries\Size{90}{96}\PosterTitle\par}%
+        \vspace{.42in}{\Size{42}{47}\PosterAuthors\par}%
+      }}}%
+  }\vfil}}\endgroup}
+\newcommand{\SectionBar}[1]{%
+  \par\setlength{\parskip}{0pt}\noindent\begingroup\setlength{\fboxsep}{0pt}%
+  \colorbox{CarnegieRed}{\parbox[c][.82in][c]{\linewidth}{%
+      \centering\color{white}\Size{36}{40}#1\par}}%
+  \endgroup\par\vspace{.22in}%
+  % Start the first paragraph without an extra gap; space subsequent paragraphs.
+  \noindent\setlength{\parskip}{\ParagraphGap}\ignorespaces}
+\newcommand{\FigureSlot}[3]{%
+  \begingroup\setlength{\fboxsep}{0pt}%
+  \colorbox{FigureFill}{\parbox[c][#2][c]{#1}{%
+    \centering\color{Quiet}\Size{27}{32}#3\par}}%
+  \endgroup}
+\newcommand{\FixedPanel}[2]{\begin{minipage}[t][#1][t]{\linewidth}\vspace{0pt}#2\end{minipage}}
+\newcommand{\FootnoteBox}{%
+  \begingroup\setlength{\fboxsep}{0pt}%
+  \colorbox{FootnoteFill}{\parbox[c][1.60in][c]{\linewidth}{%
+    \hspace{.35in}\parbox{\dimexpr\linewidth-.7in\relax}{%
+      \color{Ink}\Size{24}{29}\setlength{\parskip}{0pt}%
+      \textbf{Footnotes}\par\vspace{.10in}%
+      \textsuperscript{1}\,Our Neural-E$^3$ adaptation replaces MCTS with CEM to reduce planning overhead during training.\par}}}%
+  \endgroup}
+\newlength{\Col}\setlength{\Col}{15.23in}
+\newlength{\Gap}\setlength{\Gap}{.505in}
+\newlength{\Wide}\setlength{\Wide}{\dimexpr 2\Col+\Gap\relax}
+\newlength{\ResultFigure}\setlength{\ResultFigure}{\dimexpr(\Col-.3in)/2\relax}
+
+\begin{document}
+\rmfamily\color{Ink}\Size{31}{38}
+\noindent\Masthead\par\vspace{.25in}
+\noindent
+\begin{minipage}[t][30.35in][t]{\Col}\vspace{0pt}
+
+  % Background
+  \FixedPanel{3.75in}{%
+    \SectionBar{Background}
+    Exploration helps reinforcement learning (RL) agents discover successful strategies, but environment interactions can be costly.
+    Model predictive control (MPC) can guide exploration by predicting future trajectories and selecting actions that lead to underexplored states.
+    This approach aims to reduce the interactions needed to discover rewards.
+  }\par
+
+  % Motivation
+  \FixedPanel{16.50in}{%
+    \SectionBar{Motivation}
+    Existing methods mix exploration and exploitation, usually in the form of a bonus, or rely on imperfect estimates of uncertainty to guide exploration.
+    For instance, MPC-PSRL\PosterCite{2} selects actions with $$A^* = \arg\max_A \mathbb{E}_{\tilde{p}} \left[ \sum_{t=0}^{H-1} \tilde{r}(s_t,a_t) \right].$$
+    In sparse-reward environments, useful rewards may require a long sequence of correct actions.
+    Before reward discovery, reward maximization provides limited guidance, and errors in value estimates can mislead action selection towards already-visited states.
+    After discovery, jointly optimizing reward and exploration can also favor repeated visits to known rewarding states over further exploration, potentially delaying the discovery of better outcomes.
+
+    Other methods that do not mix exploration and exploitation use imperfect estimates of what remains to be explored.
+    Neural-E$^3$\PosterCite{1}, for instance, optimizes for $$J_{\mathrm{explore}}(A) = \max_{i < j} \sum_{t=0}^{H-1} \frac{\left\|\hat{s}^{(i)}_t - \hat{s}^{(j)}_t\right\|_2}{\sqrt{d}},$$
+    where $\hat{s}^{(i)}_t$ is network $i$'s predicted state and $d$ is the state dimension. The objective selects the network pair with the largest cumulative disagreement.
+    We suggest that using the disagreement between networks imperfectly measures the visitation novelty of a state: networks can agree in underexplored regions or disagree in frequently visited regions.
+
+    We introduce \textbf{Adaptive Frontier MPC (AF-MPC)} with two contributions: an explicit state-novelty objective for MPC and adaptive weights over state groups.
+    We hypothesize that directly maximizing novelty can reduce the environment interactions required to discover rewards.
+    Because novelty in different state groups may contribute differently to task success, we learn their weights from subsequent exploitation returns.
+    This feedback lets the exploration objective adapt to the task.
+  }\par
+
+  % Experimental Setup
+    \FixedPanel{8.0in}{%
+    \SectionBar{Experimental Setup}
+    We evaluate our algorithm against three baselines: Neural-E$^3$\textsuperscript{1}\PosterCite{1}, MPC-PSRL\PosterCite{2}, and standard TD3\PosterCite{3}.
+    We then evaluate all algorithms in three environments: MountainCar Continuous (Three Peaks)\PosterCite{5,8}, PointMaze (Large)\PosterCite{6}, and LocalOptimumCar\PosterCite{7}.
+
+    MountainCar Continuous (Three Peaks) is our adaptation of the default Gymnasium\PosterCite{8} MountainCar\PosterCite{5}, where the terrain has three peaks to cross before the goal, instead of one.
+
+    \par\begingroup\setlength{\parskip}{0pt}\vspace{.36in}\noindent
+    \begin{minipage}[t]{.285\linewidth}\centering
+      {\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{1.5pt}%
+      \fcolorbox{black}{white}{\includegraphics[width=\dimexpr.94\linewidth-2\fboxrule\relax]{figures/environments/3p_first_frame.png}}}\par
+      \vspace{.12in}{\Size{24}{28}MountainCar Three Peaks\par}
+    \end{minipage}\hfill%
+    \begin{minipage}[t]{.285\linewidth}\centering
+      \includegraphics[width=.94\linewidth]{figures/environments/pointmaze_large_first_frame.png}\par
+      \vspace{.12in}{\Size{24}{28}PointMaze\par}
+    \end{minipage}\hfill%
+    \begin{minipage}[t]{.285\linewidth}\centering
+      {\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{1.5pt}%
+      \fcolorbox{black}{white}{\includegraphics[width=\dimexpr.94\linewidth-2\fboxrule\relax]{figures/environments/optimum_car_first_frame.png}}}\par
+      \vspace{.12in}{\Size{24}{28}LocalOptimumCar\par}
+    \end{minipage}\par\endgroup
+  }\par
+  \vfill
+  \FootnoteBox\par
+\end{minipage}%
+\hspace{\Gap}%
+\begin{minipage}[t]{\Col}\vspace{0pt}
+  % Middle column: Algorithm, Future Work, and References.
+  \FixedPanel{18.8in}{%
+    \SectionBar{Algorithm}
+    AF-MPC alternates exploration and exploitation. During exploration, CEM\PosterCite{4} generates imagined trajectories, scored by:
+    $$\begin{aligned}
+      S(\tau) &= B(\tau) + \frac{0.05}{H}\sum_{t=0}^{H-1}\gamma^{t}\,\eta(\hat{s}_t), \hspace{2em}
+      \eta(s) &= \sum_{f\in\mathcal{F}}\frac{w_f}{\sqrt{1+\operatorname{softcount}_f(s)}}.
+    \end{aligned}$$
+    Here, $\operatorname{softcount}_f(s)$ sums Gaussian similarities over up to 16 nearest archived neighbors within three bandwidths in state group $f$.
+    The set $\mathcal{F}$ contains position and velocity groups, $H$ is the planning horizon, and $\gamma=0.9$ discounts novelty. The frontier bonus is $B(\tau)=\gamma^{t_f}\eta(\hat{s}_{t_f})$, where $t_f$ is the first step with $\eta(\hat{s}_{t_f})\geq0.75$. If no such step exists, $B(\tau)=0$.
+    We repeat the best trajectory's first action for four environment steps.
+
+    Both modes train TD3\PosterCite{3} with filtered behavioral cloning (BC) on successful episodes. An epsilon-greedy bandit selects exploration weights and updates their value estimates from completed exploitation episode returns.
+    \par\vspace{.45in}
+    % Editable, paper-style pseudocode without an extra package.
+    \hrule height 3pt
+    \vspace{-0.4em}
+    {\bfseries Algorithm 1: Adaptive Frontier MPC}\par
+    \vspace{0.3em}
+    \hrule height 1pt
+    \vspace{-0.7em}
+    \begingroup\Size{29}{34}
+    \begin{tabbing}
+      \hspace{.52in}\=\hspace{.62in}\=\hspace{.62in}\=\kill
+      1\> \textbf{init} dynamics model $D$, scorer $S$, databank $B$, and TD3 policy.\\[.02in]
+      2\> \textbf{for} $k$ steps \textbf{do}\\[.02in]
+      3\>\> \textbf{if} exploration mode \textbf{do}\\[.02in]
+      4\>\>\> \parbox[t]{\dimexpr\linewidth-1.76in\relax}{At episode start, select weights. Sample rollouts using CEM from $D$.}\\[.02in]
+      5\>\>\> \parbox[t]{\dimexpr\linewidth-1.76in\relax}{Score each rollout $S(\tau_i)$ and repeat the best first action for four steps.}\\[.02in]
+      6\>\> \textbf{else}  \\[.02in]
+      7\>\>\> Take a TD3 step. \\[.02in]
+      8\>\>\> At episode end, update the bandit from the episode return.\\[.02in]
+      9\>\> \textbf{end if}\\[.02in]
+      10\>\> Store the transition in $B$.\\[.02in]
+      11\>\> \parbox[t]{\dimexpr\linewidth-1.14in\relax}{\textbf{if} episode ends successfully and return $\geq$ filter threshold \textbf{do}}\\[.02in]
+      12\>\>\> \parbox[t]{\dimexpr\linewidth-1.76in\relax}{Mark every transition in that episode as successful for filtered BC.}\\[.02in]
+      13\>\> \textbf{end if}\\[.02in]
+      14\>\> Sample a minibatch from $B$ and update $D$ and the TD3 critics.\\[.02in]
+      15\>\> \textbf{if} every second training update \textbf{do}\\[.02in]
+      16\>\>\> \parbox[t]{\dimexpr\linewidth-1.76in\relax}{Update the TD3 actor with filtered BC and update the target networks.}\\[.02in]
+      17\>\> \textbf{end if}\\[.02in]
+      18\> \textbf{end for}
+    \end{tabbing}
+    \endgroup
+    \hrule height 3pt
+  }\par
+
+  % Future Work
+  \FixedPanel{4.85in}{%
+    \SectionBar{Future Work}
+    AF-MPC performs well in these controlled environments, but real-world robotics presents additional challenges.
+    Simple dynamics models may fail to capture complex visual observations and contact dynamics.
+    More expressive world models could support exploration in long-horizon robotic tasks where rewards depend on task completion.
+    Safety constraints also matter: exploration must account for falls and collisions that could damage a robot.
+    Future work could study how to combine explicit novelty objectives with these models and constraints.
+  }\par
+
+    % References
+    \SectionBar{References}
+    \begingroup\Size{22}{27}\setlength{\parskip}{0pt}
+    \PosterRef{1}{M. Henaff. \href{https://papers.nips.cc/paper_files/paper/2019/hash/03b264c595403666634ac75d828439bc-Abstract.html}{\textnormal{Explicit Explore-Exploit Algorithms in Continuous State Spaces.}} NeurIPS, 2019.}
+    \PosterRef{2}{I. Osband, D. Russo, and B. Van Roy. \href{https://arxiv.org/abs/1306.0940}{\textnormal{(More) Efficient Reinforcement Learning via Posterior Sampling.}} NeurIPS, 2013.}
+    \PosterRef{3}{S. Fujimoto, H. van Hoof, and D. Meger. \href{https://proceedings.mlr.press/v80/fujimoto18a.html}{\textnormal{Addressing Function Approximation Error in Actor-Critic Methods.}} ICML, 2018.}
+    \PosterRef{4}{R. Rubinstein. \href{https://doi.org/10.1023/A:1010091220143}{\textnormal{The Cross-Entropy Method for Combinatorial and Continuous Optimization.}} Methodology and Computing in Applied Probability, 1:127--190, 1999.}
+    \PosterRef{5}{A. W. Moore. \href{https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-209.html}{\textnormal{Efficient Memory-Based Learning for Robot Control.}} PhD thesis, University of Cambridge, 1990.}
+    \PosterRef{6}{J. Fu, A. Kumar, O. Nachum, G. Tucker, and S. Levine. \href{https://arxiv.org/abs/2004.07219}{\textnormal{D4RL: Datasets for Deep Data-Driven Reinforcement Learning.}} arXiv:2004.07219, 2020. PointMaze implementation: \href{https://robotics.farama.org/envs/maze/point_maze/}{Gymnasium-Robotics}.}
+    \PosterRef{7}{S. Griesbach and C. D'Eramo. \href{https://rlj.org/papers/griesbach2025learning}{\textnormal{Learning to Explore in Diverse Reward Settings via Temporal-Difference-Error Maximization.}} Reinforcement Learning Journal, 6:1140--1157, 2025.}
+    \PosterRef{8}{M. Towers et al. \href{https://papers.nips.cc/paper_files/paper/2025/file/d7ff1795e8527f6443371c3933bdb52b-Paper-Datasets_and_Benchmarks_Track.pdf}{\textnormal{Gymnasium: A Standardized Interface for Reinforcement Learning Environments.}} NeurIPS Datasets and Benchmarks, 2025.}
+    \endgroup
+\end{minipage}%
+\hspace{\Gap}%
+\begin{minipage}[t]{\Col}\vspace{0pt}
+  % Right column: Results.
+  \SectionBar{Results}
+  \begingroup
+  \setlength{\parskip}{0pt}
+  We compare reward discovery over 30k training steps and cumulative reward over 5k frozen evaluation steps, with 30 seeds. During frozen evaluation, policy parameters remain fixed.\par
+  \vspace{.20in}
+  \noindent\includegraphics[width=\linewidth]{figures/results/baselines_comparison.pdf}\par
+  \vspace{.14in}
+  {\Size{22}{26}\textbf{Figure 1:} Reward discovery (top) and frozen cumulative reward (bottom), 30 seeds.\par}
+  \endgroup
+
+  AF-MPC achieved the highest mean frozen cumulative reward across all three environments.
+  On Three Peaks, AF-MPC reached reward in all 30 seeds, compared with 21 for Neural-E$^3$ and 24 for MPC-PSRL.
+  In PointMaze, AF-MPC reached reward in 8 of 30 seeds, compared with 3 for Neural-E$^3$, 2 for MPC-PSRL, and none for TD3.
+  These results suggest that AF-MPC discovers rewards more reliably on these two tasks and learns stronger policies under the same interaction budget.
+
+  \par\vspace{.25in}
+  % Right column: Results.
+  \SectionBar{Ablations}
+  \begingroup
+  \setlength{\parskip}{0pt}
+  We ablate weight learning, the frontier bonus, and residual novelty.\par
+  \vspace{.25in}
+  \noindent\includegraphics[width=\linewidth]{figures/results/ablations_comparison.pdf}\par
+  \vspace{.14in}
+  {\Size{22}{26}\textbf{Figure 2:} Three Peaks ablations, 30 seeds and 30k training steps.\par}
+  \endgroup
+
+  \vspace{-0.5em}
+
+  Full AF-MPC achieved the highest mean frozen cumulative reward.
+  Removing the frontier bonus reduced mean time to first reward (TTFR), but lowered frozen evaluation reward.
+  This result shows that earlier reward discovery does not guarantee a stronger final policy. The frontier bonus may help collect experience that better supports policy learning.
+
+  Learned state-group weights outperformed fixed weights on frozen evaluation and mean TTFR.
+  Without the residual novelty score, none of the 30 seeds discovered reward. These ablations support the contribution of adaptive weights and residual novelty on Three Peaks.
+
+
+\end{minipage}\par
+\end{document}

@@ -1,0 +1,8 @@
+gymnasium[classic-control]
+gymnasium-robotics
+matplotlib
+moviepy
+numpy
+scipy
+torch
+tqdm
