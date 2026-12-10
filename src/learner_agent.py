@@ -8,10 +8,11 @@ from .learner_scorer import LearnerScorer
 
 class LearnerAgent(Agent):
     def __init__(self, env, seed=0, progress=None, *, epsilon=0.2,
-                 frontier_bonus=True, residual_weight=0.05, **planning_params):
+                 frontier_bonus=True, residual_weight=0.05, novelty_discount=0.9, **planning_params):
         scorer = LearnerScorer(env.observation_space.shape[0],
                                env.action_space.shape[0], seed=seed, epsilon=epsilon,
-                               frontier_bonus=frontier_bonus, residual_weight=residual_weight)
+                               frontier_bonus=frontier_bonus, residual_weight=residual_weight,
+                               novelty_discount=novelty_discount)
         super().__init__(env, scorer, progress=progress, **planning_params)
 
     def train(self, env, num_steps, update=True):

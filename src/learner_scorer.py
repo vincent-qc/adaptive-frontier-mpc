@@ -5,13 +5,16 @@ from scipy.spatial import cKDTree
 
 class LearnerScorer:
     def __init__(self, state_dim, action_dim, seed=0, epsilon=0.2, *,
-                 frontier_bonus=True, residual_weight=0.05):
+                 frontier_bonus=True, residual_weight=0.05, novelty_discount=0.9):
         if not 0 <= epsilon <= 1:
             raise ValueError("epsilon must be between zero and one.")
         if not isinstance(frontier_bonus, bool):
             raise ValueError("frontier_bonus must be a boolean.")
         if not np.isfinite(residual_weight) or residual_weight < 0:
             raise ValueError("residual_weight must be finite and nonnegative.")
+        if not np.isfinite(novelty_discount) or not 0 <= novelty_discount <= 1:
+            raise ValueError("novelty_discount must be finite and between zero and one.")
+        self.novelty_discount = novelty_discount
         self.frontier_bonus = frontier_bonus
         self.residual_weight = residual_weight
         self.groups = (slice(0, state_dim // 2),
@@ -103,7 +106,7 @@ class LearnerScorer:
             raise ValueError("Expected at least one state-action pair.")
         novelty = self.score_state(
             trajectories.reshape(-1, dimensions)).reshape(batch, horizon)
-        discounted = 0.9 ** np.arange(horizon) * novelty
+        discounted = self.novelty_discount ** np.arange(horizon) * novelty
         frontiers = novelty >= 0.75
         frontier_bonus = discounted[np.arange(
             batch), frontiers.argmax(axis=1)] * frontiers.any(axis=1)

@@ -12,20 +12,19 @@ from plotter import Plotter
 
 root = Path(__file__).resolve().parent / 'output'
 methods = [('afmpc', 'AFMPC'), ('afmpc_no_adaptation', 'No weight learning'),
-           ('afmpc_no_frontier', 'No frontier bonus'), ('afmpc_no_residual', 'No residual score')]
+           ('afmpc_no_frontier', 'No frontier bonus'), ('afmpc_no_residual', 'No residual score'),
+           ('afmpc_no_discount', 'No novelty discount')]
 training, frozen = {}, {}
-seed_count = None
+seed_count = 30
 for filename, label in methods:
     record = json.loads((root / f'{filename}.json').read_text())
     assert record['env'] == '3p' and record['max_steps'] == 30000
-    seed_count = record['num_seeds'] if seed_count is None else seed_count
-    assert record['num_seeds'] == seed_count
-    trials = record['trials']
+    trials = [trial for trial in record['trials'] if trial['seed'] < seed_count]
     assert sorted(t['seed'] for t in trials) == list(range(seed_count))
     assert all(t['steps'] == 30000 and t['frozen']['steps'] == 5000 for t in trials)
     training[label] = trials
     frozen[label] = [t['frozen'] for t in trials]
-    print(label, 'mean frozen reward:', record['stats']['frozen']['avg_cumulative_reward'])
+    print(label, 'mean frozen reward:', np.mean([sum(reward for _, reward in t['reward_events']) for t in frozen[label]]))
 
 plotter = Plotter('3p', root / 'graphs')
 plotter.plot_ttfr(training)
@@ -57,7 +56,7 @@ for ax in axes:
     ax.grid(alpha=.25)
     ax.xaxis.labelpad = 9
     ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f'{value / 1000:g}k' if value else '0'))
-fig.legend(*axes[0].get_legend_handles_labels(), loc='upper center', ncol=4,
+fig.legend(*axes[0].get_legend_handles_labels(), loc='upper center', ncol=3,
            frameon=False, bbox_to_anchor=(.53, .99))
 for extension in ('png', 'pdf'):
     fig.savefig(root / f'comparison.{extension}', dpi=220, bbox_inches='tight', pad_inches=.04)
