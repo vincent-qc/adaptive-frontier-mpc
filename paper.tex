@@ -1,0 +1,389 @@
+\documentclass{article}
+\PassOptionsToPackage{numbers}{natbib}
+\usepackage[preprint]{neurips_2024}
+\makeatletter
+\renewcommand{\@notice}{}
+\makeatother
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb,graphicx,float}
+\usepackage{subcaption}
+\usepackage[bottom]{footmisc}
+
+\title{Adaptive Frontier MPC for Efficient Reward Discovery}
+\author{
+  Vincent Qi \\
+  Carnegie Mellon University \\
+  \texttt{vqi@andrew.cmu.edu}
+  \And
+  Nick Darosa \\
+  Carnegie Mellon University \\
+  \texttt{ndarosa@andrew.cmu.edu}
+}
+
+\begin{document}
+\raggedbottom
+\maketitle
+
+\begin{abstract}
+Sparse rewards make exploration difficult because agents receive little guidance before they discover a successful strategy.
+We introduce Adaptive Frontier MPC (AF-MPC), which separates exploration from exploitation and uses an explicit state-novelty objective to guide model predictive control.
+A frontier bonus favors early visits to novel states, while a bandit adapts the weights over state groups from subsequent exploitation returns.
+AF-MPC trains a TD3 policy with filtered behavioral cloning on successful experience.
+Across three continuous-control environments and 30 seeds, AF-MPC achieves the highest mean frozen evaluation reward among the methods we compare, with runtime comparable to Neural-E$^3$ and TD3.
+Ablations on Three Peaks suggest that adaptive weights and residual novelty support performance, while the frontier bonus improves final policy quality despite slower initial reward discovery.
+Early successful experience also shows more diverse reverse-direction behavior, which may help explain this policy-quality difference.
+
+\end{abstract}
+
+\section{Introduction}
+\label{sec:introduction}
+Exploration helps reinforcement learning (RL) agents discover successful strategies, but environment interactions can be costly.
+Model predictive control (MPC) can guide exploration by predicting future trajectories and selecting actions that lead to underexplored states.
+This approach aims to reduce the interactions needed to discover rewards.
+
+Sparse rewards may require a long sequence of correct actions before an agent receives useful feedback.
+Existing methods often combine exploration with reward maximization or use model uncertainty to guide exploration.
+We study whether an explicit visitation-novelty objective can guide exploration more effectively in these settings.
+
+We introduce \textbf{Adaptive Frontier MPC (AF-MPC)} with two contributions: an explicit state-novelty objective for MPC and adaptive weights over state groups.
+We hypothesize that directly maximizing novelty can reduce the environment interactions required to discover rewards.
+Because novelty in different state groups may contribute differently to task success, we learn their weights from subsequent exploitation returns.
+This feedback lets the exploration objective adapt to the task.
+
+\section{Related Work}
+\label{sec:related-work}
+
+Exploration is a well-studied field of RL, and within the space of visitation-based methods, there have been many existing contributions.
+Our algorithm combines these already-developed methods, and introduces techniques of our own.
+
+Following DEEP\cite{ref9}, we extend the idea of discrete state visitation counts to continuous state spaces through Gaussian similarity.
+Each previous state contributes a partial count based on its similarity to the current state, with nearby states contributing more than distant states.
+This lets us estimate how frequently the agent visits a region without requiring exact state matches.
+DEEP trains a separate exploration policy using the intrinsic reward
+\begin{align*}
+k(x,x_i) &= \exp\!\left[-\frac{1}{2}(x-x_i)^\top\Sigma^{-1}(x-x_i)\right], \\
+\widehat{N}_n(x) &= \sum_{i=1}^{n} k(x,x_i), \\
+R_n^+(s,a) &= \widehat{N}_n([s,a])^{-1/2},
+\end{align*}
+where $x=[s,a]$ is a state-action pair and $\Sigma$ is a diagonal covariance matrix that controls the similarity scale.
+For our model-based planner, we hypothesize that with a limited dynamics model, a raw average of novelty might suffer from overestimation bias, as future predicted states are noisier.
+Therefore, we introduce novelty discounting, where the novelty scores of future states are discounted.
+Nevertheless, we use the same Gaussian similarity to compute the soft count, as it gives exact matches a count of one and nearby states smaller contributions based on distance.
+
+Another approach to reward discovery is posterior sampling, which uses uncertainty in the environment model to guide exploration.
+Our MPC-PSRL baseline adapts posterior sampling for reinforcement learning\cite{ref2} to model predictive control and selects actions with
+\[A^* = \arg\max_A \mathbb{E}_{\tilde{p}} \left[ \sum_{t=0}^{H-1} \tilde{r}(s_t,a_t) \right].\]
+Before reward discovery, this reward objective provides limited guidance in sparse-reward environments.
+After discovery, reward maximization can favor repeated visits to known rewarding states over further exploration.
+
+Another related algorithm is Neural-E$^3$\cite{ref1}, which separates exploration from exploitation and uses disagreement between dynamics models as a measure of curiosity.
+Our adaptation scores trajectories with
+\[J_{\mathrm{explore}}(A) = \max_{i < j} \sum_{t=0}^{H-1} \frac{\left\|\hat{s}^{(i)}_t - \hat{s}^{(j)}_t\right\|_2}{\sqrt{d}},\]
+where $\hat{s}^{(i)}_t$ is network $i$'s predicted state and $d$ is the state dimension.
+The objective selects the network pair with the largest cumulative disagreement.
+However, model disagreement does not directly measure visitation novelty: networks can agree in underexplored regions or disagree in frequently visited regions.
+AF-MPC instead uses archived state visits to estimate novelty directly and adapts the weights over state groups from exploitation returns.
+
+To learn a policy from the collected experience, AF-MPC uses TD3\cite{ref3} as its actor-critic component. We also evaluate TD3 as a model-free baseline.
+AF-MPC supplements its actor updates with filtered behavioral cloning on successful experience from exploration and exploitation.
+
+\section{Method}
+\label{sec:method}
+AF-MPC alternates exploration and exploitation, based on a user-defined schedule. In our experiments, we linearly decay from $1 \rightarrow 0$ for the probability of selecting an exploration step.
+
+In exploration, CEM\cite{ref4} generates imagined trajectories, scored by:
+\[\begin{aligned}
+S(\tau) &= B(\tau) + \frac{0.05}{H}\sum_{t=0}^{H-1}\gamma^{t}\,\eta(\hat{s}_t), \\
+\eta(s) &= \sum_{f\in\mathcal{F}}\frac{w_f}{\sqrt{1+\operatorname{softcount}_f(s)}}.
+\end{aligned}\]
+Here, $\operatorname{softcount}_f(s)$ sums Gaussian similarities over up to 16 nearest archived neighbors within three bandwidths in state group $f$.
+Then, the set $\mathcal{F}$ contains position and velocity groups, $H$ is the planning horizon, and $\gamma=0.9$ discounts novelty. 
+
+To compute the residual novelty, we sum over novelties for each predicted state.
+We also apply discounting, as later imagined states are noisier.
+By selecting the highest novelty trajectory without discounting, we may suffer from overestimation bias and select an suboptimal action.
+We weigh this term by $0.05$ in our experimental setup, which we find most optimal using a grid search of hyperparameters.
+However, this value can be adjusted to change the importance of the residual novelty.
+
+In addition, we also add a frontier bonus, $B(\tau)=\gamma^{t_f}\eta(\hat{s}_{t_f})$, where $t_f$ is the first step with $\eta(\hat{s}_{t_f})\geq0.75$. 
+If no such step exists, $B(\tau)=0$.
+The frontier bonus is added to further incentivize paths that lead to novel states: if one path has novelty $\text{START} \rightarrow 0.0 \rightarrow 1.0$, and another has $\text{START} \rightarrow 0.5 \rightarrow 0.5$, the frontier bonus incentivizes taking the first path to the fully novel state, despite both having equal residual novelty.
+
+Finally, we repeat the best trajectory's first action for four environment steps in order to reduce, which is a method we borrow from [paper name].
+
+In exploitation mode, we simply sample actions using a standard TD3 actor\cite{ref3}.
+
+In training, we save all trajectories, and train our dynamics model at every step.
+However, if a rollout reaches the reward in both modes, we mark all transitions in the trajectory as 'successful'.
+As such, we can then train the TD3 actor using filtered behavioral cloning (BC) on successful episodes.
+Notwithstanding, TD3 critics are trained on all data, not just successful episodes.
+
+
+Finally, we choose the position and velocity weights from five fixed settings: $(0,1)$, $(0.25,0.75)$, $(0.5,0.5)$, $(0.75,0.25)$, and $(1,0)$.
+At the start of each exploration episode, an epsilon-greedy bandit selects one setting, and the weights stay fixed throughout that episode.
+The bandit initially tries each setting once.
+Afterward, it selects a setting uniformly at random with probability $\epsilon=0.2$, and otherwise selects the setting with the highest value estimate, with random selection among ties.
+
+After every completed TD3 exploitation episode, successful or unsuccessful, we credit its return, scaled by $\frac{1}{100}$, to the most recently selected exploration setting.
+Each setting's value estimate is the mean of the returns credited to it.
+Several exploitation episodes can therefore update the same setting before the next exploration episode selects new weights.
+
+The full algorithm is as follows:
+
+\vspace{1em}
+
+\noindent
+\begin{minipage}{\linewidth}
+\begin{tabular}{@{}r@{\hspace{.8em}}p{\dimexpr\linewidth-2em\relax}@{}}
+\toprule
+\multicolumn{2}{@{}l@{}}{\textbf{Algorithm 1: Adaptive Frontier MPC}} \\
+\midrule
+1 & \textbf{init} dynamics model $D$, scorer $S$, databank $B$, and TD3 policy. \\[2pt]
+2 & \textbf{for} $k$ steps \textbf{do} \\[2pt]
+3 & \hspace*{1em}\parbox[t]{\dimexpr\linewidth-1em\relax}{\textbf{if} exploration mode \textbf{do}} \\[2pt]
+4 & \hspace*{2em}\parbox[t]{\dimexpr\linewidth-2em\relax}{At episode start, select weights. Sample rollouts using CEM from $D$.} \\[2pt]
+5 & \hspace*{2em}\parbox[t]{\dimexpr\linewidth-2em\relax}{Score each rollout $S(\tau_i)$ and repeat the best first action for four steps.} \\[2pt]
+6 & \hspace*{1em}\parbox[t]{\dimexpr\linewidth-1em\relax}{\textbf{else}} \\[2pt]
+7 & \hspace*{2em}\parbox[t]{\dimexpr\linewidth-2em\relax}{Take a TD3 step.} \\[2pt]
+8 & \hspace*{2em}\parbox[t]{\dimexpr\linewidth-2em\relax}{At episode end, update the bandit from the episode return.} \\[2pt]
+9 & \hspace*{1em}\parbox[t]{\dimexpr\linewidth-1em\relax}{\textbf{end if}} \\[2pt]
+10 & \hspace*{1em}\parbox[t]{\dimexpr\linewidth-1em\relax}{Store the transition in $B$.} \\[2pt]
+11 & \hspace*{1em}\parbox[t]{\dimexpr\linewidth-1em\relax}{\textbf{if} episode ends successfully and return $\geq$ filter threshold \textbf{do}} \\[2pt]
+12 & \hspace*{2em}\parbox[t]{\dimexpr\linewidth-2em\relax}{Mark every transition in that episode as successful for filtered BC.} \\[2pt]
+13 & \hspace*{1em}\parbox[t]{\dimexpr\linewidth-1em\relax}{\textbf{end if}} \\[2pt]
+14 & \hspace*{1em}\parbox[t]{\dimexpr\linewidth-1em\relax}{Sample a minibatch from $B$ and update $D$ and the TD3 critics.} \\[2pt]
+15 & \hspace*{1em}\parbox[t]{\dimexpr\linewidth-1em\relax}{\textbf{if} every second training update \textbf{do}} \\[2pt]
+16 & \hspace*{2em}\parbox[t]{\dimexpr\linewidth-2em\relax}{Update the TD3 actor with filtered BC and update the target networks.} \\[2pt]
+17 & \hspace*{1em}\parbox[t]{\dimexpr\linewidth-1em\relax}{\textbf{end if}} \\[2pt]
+18 & \textbf{end for} \\[2pt]
+\bottomrule
+\end{tabular}
+\end{minipage}
+
+\section{Experimental Setup}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[t]{.31\linewidth}
+\centering
+\includegraphics[width=\linewidth]{images/3p_first_frame.png}
+\caption{MountainCar Three Peaks}
+\label{fig:env-three-peaks}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{.31\linewidth}
+\centering
+\includegraphics[width=\linewidth]{images/pointmaze_large_first_frame.png}
+\caption{PointMaze}
+\label{fig:env-pointmaze}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{.31\linewidth}
+\centering
+\includegraphics[width=\linewidth]{images/optimum_car_first_frame.png}
+\caption{LocalOptimumCar}
+\label{fig:env-optimum-car}
+\end{subfigure}
+\caption{Environments used in our experiments.}
+\label{fig:environments}
+\end{figure}
+
+We evaluate our algorithm against three baselines: Neural-E$^3$\footnote{Our Neural-E$^3$ adaptation replaces MCTS with CEM to reduce planning overhead during training.}\cite{ref1}, MPC-PSRL\cite{ref2}, and standard TD3\cite{ref3}.
+We then evaluate all algorithms in three environments: MountainCar Continuous (Three Peaks)\cite{ref5,ref8}, PointMaze Large\cite{ref6}, and LocalOptimumCar\cite{ref7}.
+
+MountainCar Continuous (Three Peaks) (Figure~\ref{fig:env-three-peaks}) is our adaptation of the default Gymnasium\cite{ref8} MountainCar\cite{ref5}, where the terrain has three peaks to cross before the goal, instead of one.
+This is as default MountainCar Continuous is too simple of an environment, and provides little insight into the differences between the algorithms.
+
+We also select PointMaze Large (Figure~\ref{fig:env-pointmaze}) to evaluate our algorithm on an environment with different control dynamics. 
+Finally, we select LocalOptimumCar (Figure~\ref{fig:env-optimum-car}) to introduce a deception reward, and evaluate our algorithm in the scenario with multiple different valued rewards.
+
+
+
+\section{Results}
+We compare reward discovery over 30k training steps and cumulative reward over 5k frozen evaluation steps, with 30 seeds. During frozen evaluation, policy parameters remain fixed.
+We measure time to first reward (TTFR) to evaluate how efficient the algorithms are at discovering the reward.
+In addition, we also measure cumulative evaluation reward, which tests the ability of each algorithm to learn a consistent policy that can rediscover the reward.
+
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{images/paper_3p.pdf}
+\caption{Three Peaks: reward discovery and frozen return (30 seeds).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{images/paper_pointmaze.pdf}
+\caption{PointMaze Large: reward discovery and frozen return (30 seeds).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{images/paper_optimum_car.pdf}
+\caption{LocalOptimumCar: reward discovery and frozen return (30 seeds).}
+\end{figure} 
+
+First, AF-MPC achieved the lowest average TTFR across all three environments. 
+This suggests that the algorithm is more efficient at discovering the reward initially.
+Given that these results are environment-agnostic, it shows that under the same compute budget, AF-MPC simply discovers more states than the other policies, as it is not relying on a better heuristic.
+
+Furthermore, on MountainCar Continuous (Three Peaks), Neural-E$^3$ achieves a similar TTFR among select seeds, but fails to discover the reward in the rest.
+One possible explanation is the switching mechanism in our Neural-E$^3$ adaptation.
+It uses disagreement between independently initialized dynamics models, trained with bootstrap minibatches, as a proxy for uncertainty.
+After at least 800 training steps, it permanently switches to TD3 exploitation when the largest trajectory disagreement found by CEM is at most 0.6 for three consecutive checks at episode starts.
+Thus, in some seeds, the dynamics models may agree on predictions even in underexplored regions, which could trigger a premature switch before the agent discovers the reward.
+AF-MPC does not rely on uncertainty or a single switch to exploitation mode, and is thus more robust in a variety of seeds as shown in Figure 2.
+
+AF-MPC also achieved the highest mean cumulative evaluation reward across all three environments. 
+These results suggest that in addition to discovering the reward first, AF-MPC is able to learn a policy from the exploration experience to consistently reach the reward.
+Moreover, in LocalOptimumCar, AF-MPC reaches the larger reward in most seeds, compared to the other algorithms. 
+Reaching both goals in LocalOptimumCar marks a trajectory as successful, so the TD3 filtered BC dataset also contains data on reaching the lower goal.
+However, it nonetheless learns to reach the larger reward, which shows that AF-MPC is very resilient against deceptive rewards.
+
+\subsection{Runtime and Performance}
+Table~\ref{tab:runtime-performance} compares average training throughput, TTFR, and frozen evaluation cumulative reward across 30 seeds for each environment.
+We compute throughput from the time for each training run, excluding initialization and video recording.
+For runs that do not discover reward, we use the 30,000-step training budget as TTFR.
+
+Use `tabular*` to fill the text width and slightly increase row spacing:
+
+\begin{table}[H]
+\centering
+\caption{Mean runtime, TTFR, and frozen evaluation reward across 30 seeds.}
+\vspace{0.5em}
+\label{tab:runtime-performance}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Method & Training steps/s & TTFR (steps) & Evaluation reward \\
+\midrule
+\multicolumn{4}{l}{\textbf{MountainCar Three Peaks}} \\
+AF-MPC & 239.8 & 4,454 & 320.47 \\
+Neural-E$^3$ & 240.3 & 11,599 & 146.78 \\
+MPC-PSRL & 380.0 & 13,687 & -219.42 \\
+TD3 & 220.3 & 30,000 & -0.05 \\
+\midrule
+\multicolumn{4}{l}{\textbf{PointMaze Large}} \\
+AF-MPC & 187.3 & 26,278 & 1.80 \\
+Neural-E$^3$ & 224.5 & 27,528 & 0.27 \\
+MPC-PSRL & 384.2 & 29,631 & 0.03 \\
+TD3 & 203.7 & 30,000 & 0.00 \\
+\midrule
+\multicolumn{4}{l}{\textbf{LocalOptimumCar}} \\
+AF-MPC & 257.5 & 121 & 3,491.33 \\
+Neural-E$^3$ & 281.1 & 134 & 1,130.00 \\
+MPC-PSRL & 354.6 & 2,154 & 119.67 \\
+TD3 & 221.0 & 13,947 & 877.33 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+AF-MPC achieves similar runtime performance to Neural-E$^3$ and TD3, with higher mean frozen evaluation reward in all three environments.
+Across environments, AF-MPC averages 228.2 environment steps per second, compared with 248.6 for Neural-E$^3$ and 215.0 for TD3.
+AF-MPC uses CEM for exploration and repeats the selected action for four environment steps, which spreads the cost of planning across multiple interactions.
+MPC-PSRL has higher throughput, but lower mean frozen evaluation reward in all three environments.
+These results suggest that our explicit novelty objective and adaptive weights improve policy performance while maintaining comparable runtime to Neural-E$^3$ and TD3.
+
+\section{Ablations}
+\label{sec:ablations}
+We ablate weight learning, the frontier bonus, residual novelty, and novelty discounting.
+The no-discount variant sets $\gamma=1$ for both the frontier bonus and residual novelty.
+We select MountainCar Continuous (Three Peaks) as our environment because its sparse reward and its input-specific requirement to build momentum.
+This allows us to examine how each component affects both reward discovery and the quality of the learned policy.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{images/paper_ablations.pdf}
+\caption{Three Peaks ablations: reward discovery and frozen return (30 seeds).}
+\end{figure}
+Full AF-MPC achieved the highest mean frozen cumulative reward, with no frontier bonus achieving second.
+
+No residual novelty performed the worst, without being able to reach the reward in any seed.
+This confirms directly that the residual novelty weight remains small (0.05), it contributes significantly to the exploration process.
+Moreover, as exploration progresses and state visitation becomes more saturated, the frontier bonus is lost and residual novelty effectively ignores its low weight,
+which explains why removing it results in such a large performance deterioration.
+
+Next, removing the residual novelty discounting factor also significantly worsened performance.
+This further supports our hypothesis that further predicted states are noisier and not necessarily accurate;
+by taking the max action without discounting, we might be taking an action with an overestimated novelty, instead of the path that actually leads to a novel state.
+
+Learned state-group weights also outperformed fixed weights on frozen evaluation and mean TTFR.
+While we do not have concrete evidence of an exact mechanism, all trajectories gravitated towards selecting either $(1, 0)$ or $(0, 1)$ in MountainCar Continuous (Three Peaks).
+This suggests that while there might not be a ``better'' feature to explore on, gravitating towards one can reduce the likelihood of selecting actions that lead to contradictory states towards the end of training.
+For instance, max velocity on a peak is impossible to actually achieve in the environment, and thus, it will remain unexplored.
+However, actions which lead to hallucinations of achieving this state are nonetheless favored, and selected.
+This results in selecting suboptimal actions, and thus, state-group weights allow the exploration process to learn over time if certain feature combinations are impossible, and reduce the weighting on one to avoid conflicting states.
+
+Finally, removing the frontier bonus reduced mean time to first reward (TTFR), but lowered frozen evaluation reward.
+This result shows that earlier reward discovery does not guarantee a stronger final policy.
+To investigate, we graphed the collected successful data early on in training, at approximately 1k steps.
+We pool transition start states from successful episodes that meet the BC return threshold across 50 seeds per method.
+These snapshots come from runs with a 50k-step training budget.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{images/early_bc_experience_1k.pdf}
+\caption{BC state coverage at 1k steps in Three Peaks (50 seeds per method).}
+\label{fig:early-bc-experience}
+\end{figure}
+
+Figure~\ref{fig:early-bc-experience} shows a qualitative difference in early successful experience.
+AF-MPC includes backward motion in the second and third valleys, while the variant without the frontier bonus has no negative-velocity examples in those valleys in this snapshot.
+These transitions provide examples of reverse-direction behavior that could help TD3 learn how to build momentum before the next uphill crossing.
+
+We hypothesize that, during roughly the first 1 to 1.5k training steps, the frontier bonus encourages AF-MPC to reach a more diverse set of useful states and collect successful examples of these behaviors.
+As a result, filtered BC updates could then use this experience to learn a stronger TD3 policy early in training.
+A stronger policy then collects more successful episodes during exploitation, and adds their transitions to the BC buffer.
+This feedback could then reinforce the policy and compound an early advantage as training continues.
+This is further supported as the final databank for AF-MPC contains 24k successful transitions, whereas no frontier bonus only has 19k successful transitions.
+
+
+\section{Conclusion}
+We introduced AF-MPC, which combines an explicit novelty objective, adaptive weights over state groups, and TD3 with filtered behavioral cloning.
+Across the three environments we tested, AF-MPC achieved the highest mean frozen evaluation reward among the compared methods.
+While AF-MPC does not introduce a new paradigm of exploration, we show that by combining existing techniques, and using small improvements (state-group weights, discounting, frontier bonus), we can achieve more efficient exploration in the sparse-reward setting.
+
+
+\subsection{Limitations and Future Work}
+Our evaluation covers three environments with low-dimensional state observations.
+However, these are toy environments selected for the sake of keeping this project reasonable for school.
+In more complex environments (such as robotics), these algorithms do not perform nearly as well.
+A key limitation to scaling AF-MPC is that its base policy (TD3) and dynamics model (two-layer FFN) are relatively primitive for larger environments.
+In theory, AF-MPC could incorporate a video diffusion world model, inspired by DreamZero\cite{ref10}, which jointly predicts video and actions for real-time robotic control.
+Adapting our novelty measure to visual or latent states remains open to future exploration. 
+
+Finally, AF-MPC's exploration planner prioritizes novelty rather than small, continuous rewards, such as rewards that encourage a robot to stay upright.
+Although TD3 learns from these rewards, exploration may still favor actions that compromise stability.
+Without explicit safety constraints, these actions could cause falls and physical damage.
+
+Nevertheless, for the narrow subset of simple sparse-reward environments, AF-MPC continues to perform well.
+
+
+\begin{thebibliography}{10}
+\bibitem{ref9} W. F. Whitney, M. Bloesch, J. T. Springenberg, A. Abdolmaleki, K. Cho, and M. Riedmiller. \href{https://arxiv.org/abs/2101.09458}{\textnormal{Decoupled Exploration and Exploitation Policies for Sample-Efficient Reinforcement Learning.}} arXiv:2101.09458, 2021.
+
+\bibitem{ref2} I. Osband, D. Russo, and B. Van Roy. \href{https://arxiv.org/abs/1306.0940}{\textnormal{(More) Efficient Reinforcement Learning via Posterior Sampling.}} NeurIPS, 2013.
+
+\bibitem{ref1} M. Henaff. \href{https://papers.nips.cc/paper_files/paper/2019/hash/03b264c595403666634ac75d828439bc-Abstract.html}{\textnormal{Explicit Explore-Exploit Algorithms in Continuous State Spaces.}} NeurIPS, 2019.
+
+\bibitem{ref3} S. Fujimoto, H. van Hoof, and D. Meger. \href{https://proceedings.mlr.press/v80/fujimoto18a.html}{\textnormal{Addressing Function Approximation Error in Actor-Critic Methods.}} ICML, 2018.
+
+\bibitem{ref4} R. Rubinstein. \href{https://doi.org/10.1023/A:1010091220143}{\textnormal{The Cross-Entropy Method for Combinatorial and Continuous Optimization.}} Methodology and Computing in Applied Probability, 1:127--190, 1999.
+
+\bibitem{ref5} A. W. Moore. \href{https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-209.html}{\textnormal{Efficient Memory-Based Learning for Robot Control.}} PhD thesis, University of Cambridge, 1990.
+
+\bibitem{ref8} M. Towers et al. \href{https://papers.nips.cc/paper_files/paper/2025/file/d7ff1795e8527f6443371c3933bdb52b-Paper-Datasets_and_Benchmarks_Track.pdf}{\textnormal{Gymnasium: A Standardized Interface for Reinforcement Learning Environments.}} NeurIPS Datasets and Benchmarks, 2025.
+
+\bibitem{ref6} J. Fu, A. Kumar, O. Nachum, G. Tucker, and S. Levine. \href{https://arxiv.org/abs/2004.07219}{\textnormal{D4RL: Datasets for Deep Data-Driven Reinforcement Learning.}} arXiv:2004.07219, 2020. PointMaze implementation: \href{https://robotics.farama.org/envs/maze/point_maze/}{Gymnasium-Robotics}.
+
+\bibitem{ref7} S. Griesbach and C. D'Eramo. \href{https://rlj.org/papers/griesbach2025learning}{\textnormal{Learning to Explore in Diverse Reward Settings via Temporal-Difference-Error Maximization.}} Reinforcement Learning Journal, 6:1140--1157, 2025.
+
+\bibitem{ref10} S. Ye et al. \href{https://arxiv.org/abs/2602.15922}{\textnormal{World Action Models are Zero-shot Policies.}} arXiv:2602.15922, 2026.
+\end{thebibliography}
+\end{document}

@@ -1,0 +1,17 @@
+# Experiment data, videos, and generated plots
+/outputs/
+/ablations/output/
+
+# Local scratch work
+/temp_experiments/
+/temp_experiemnts/
+__pycache__/
+*.py[cod]
+.DS_Store
+/.vscode/
+
+# Rebuildable poster outputs (keep figures used by the LaTeX source)
+/poster/poster.aux
+/poster/poster.log
+/poster/poster.pdf
+/poster/*.zip
